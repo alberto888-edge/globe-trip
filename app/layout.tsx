@@ -6,7 +6,7 @@ export const metadata: Metadata = {
   title: "Globe Trip",
   description: "Turn TikTok and Instagram travel videos into routes on a 3D globe. · Convierte vídeos de viajes de TikTok e Instagram en rutas sobre un globo 3D.",
   applicationName: "Globe Trip",
-  appleWebApp: { capable: true, title: "Globe Trip", statusBarStyle: "default" },
+  appleWebApp: { capable: true, title: "Globe Trip", statusBarStyle: "black-translucent" },
   icons: { apple: "/icons/apple-touch-icon.png" },
   formatDetection: { telephone: false },
 };
@@ -17,8 +17,8 @@ export const viewport: Viewport = {
   maximumScale: 1,
   viewportFit: "cover",
   themeColor: [
-    { media: "(prefers-color-scheme: light)", color: "#f4efe6" },
-    { media: "(prefers-color-scheme: dark)", color: "#12140f" },
+    { media: "(prefers-color-scheme: light)", color: "#05070d" },
+    { media: "(prefers-color-scheme: dark)", color: "#05070d" },
   ],
 };
 
