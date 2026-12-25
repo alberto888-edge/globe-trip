@@ -48,7 +48,7 @@ export const LIGHT_FRAGMENT = `
   // Satellite photos are dark and a little grey: lift them and give back some colour.
   vec3 base = diffuseColor.rgb;
   float g = dot(base, vec3(0.2126, 0.7152, 0.0722));
-  base = max(mix(vec3(g), base, 1.12), vec3(0.0)) * mix(mix(1.16, 1.34, uShade), 0.82, gWater);
+  base = max(mix(vec3(g), base, mix(1.0, 1.12, uShade)), vec3(0.0)) * mix(mix(1.16, 1.34, uShade), 0.82, gWater);
 
   // Soft terminator. On the white page the shade stays gentle; in space it goes dark.
   float day = smoothstep(-0.22, 0.62, sun);

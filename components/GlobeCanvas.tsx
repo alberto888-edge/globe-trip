@@ -562,6 +562,14 @@ export default function GlobeCanvas(props: Props) {
     const g = ready ? globeRef.current : undefined;
     if (!g) return cand.slice(0, 40);
     const boxes: { x1: number; x2: number; y1: number; y2: number }[] = [];
+    // The open route's own names come first: nothing may sit underneath them.
+    for (const m of pinMarkers) {
+      if (m.kind !== "stop") continue;
+      const p = g.getScreenCoords(m.lat, m.lng, 0.005);
+      if (!p || !Number.isFinite(p.x)) continue;
+      const len = 44 + m.name.length * 7, left = p.x > w * 0.5;
+      boxes.push({ x1: p.x - (left ? len : 16), x2: p.x + (left ? 16 : len), y1: p.y - 13, y2: p.y + 13 });
+    }
     const out: PlaceLabel[] = [];
     for (const l of cand) {
       // Names crowding the edge of the globe hang in mid-air; leave that rim clean.
@@ -586,8 +594,8 @@ export default function GlobeCanvas(props: Props) {
     document.documentElement.dataset.near = String(view.alt < 1.15); // the headline steps aside up close
     const id = setTimeout(() => document.querySelectorAll<HTMLElement>(".mk-label, .mk-trip").forEach((el) => {
       const r = el.parentElement!.getBoundingClientRect(), x = r.left + r.width / 2;
-      if (x > w * 0.6) el.classList.add("mk-label--left");
-      else if (x < w * 0.4) el.classList.remove("mk-label--left");
+      if (x > w * 0.5) el.classList.add("mk-label--left");
+      else el.classList.remove("mk-label--left");
     }), 60);
     return () => clearTimeout(id);
   }, [view, w]);
