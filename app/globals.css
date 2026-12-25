@@ -43,7 +43,6 @@
 
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; overflow: hidden; overscroll-behavior: none; }
-/* The page behind the globe is always a white chart, in light and dark mode alike. */
 body {
   background: radial-gradient(120% 80% at 50% 38%, #ffffff 0%, #f3f5f8 70%, #e9eef3 100%);
   color: var(--ink);
@@ -56,10 +55,20 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, a:focus-visib
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .mono { font-family: var(--font-mono); }
 
-/* antique-map watermark behind everything */
-.watermark { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 0; }
-.watermark * { stroke: rgba(58, 86, 118, 0.13); }
-.watermark text { stroke: none; fill: rgba(58, 86, 118, 0.22); font: 600 7px var(--font-mono); letter-spacing: 0.2em; }
+/* ---------- the sky behind the globe ----------
+   Two looks, chosen with the sun/moon button. Only what floats over the globe follows it;
+   sheets and legal pages keep following the phone's light or dark setting. */
+.space { position: fixed; inset: 0; z-index: 0; pointer-events: none; background: radial-gradient(120% 80% at 50% 38%, #ffffff 0%, #f3f5f8 62%, #e1e8f0 100%); }
+.space::after { content: ""; position: absolute; inset: 0; opacity: 0; transition: opacity 0.7s; background: radial-gradient(90% 60% at 30% 22%, #10203c 0%, rgba(8, 14, 28, 0) 70%), #05070d; }
+[data-sky="night"] .space::after { opacity: 1; }
+[data-sky="day"] .topbar, [data-sky="day"] .bottom { --card: rgba(255, 255, 255, 0.72); --card-solid: rgba(255, 255, 255, 0.7); --ink: #22262c; --ink-soft: rgba(34, 38, 44, 0.62); --hairline: rgba(34, 48, 70, 0.1); --accent: #2f6b48; --accent-ink: #fff; --route: #b87a14; --shadow: 0 8px 28px rgba(34, 48, 70, 0.12); }
+[data-sky="night"] .topbar, [data-sky="night"] .bottom {
+  --card: rgba(22, 28, 42, 0.56); --card-solid: rgba(255, 255, 255, 0.07);
+  --ink: #f6f3ec; --ink-soft: rgba(246, 243, 236, 0.66); --hairline: rgba(255, 255, 255, 0.13);
+  --accent: #f0b54e; --accent-ink: #231805; --route: #f0b54e; --paper: #1a2130;
+  --shadow: 0 12px 36px rgba(0, 0, 0, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.07);
+  color: var(--ink);
+}
 
 .stage { position: fixed; inset: 0; z-index: 1; touch-action: none; }
 .stage canvas { outline: none; }
@@ -80,14 +89,14 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, a:focus-visib
   pointer-events: none;
 }
 .topbar > * { pointer-events: auto; }
-.brand { font-family: var(--font-display); font-style: italic; font-weight: 600; font-size: 19px; letter-spacing: -0.01em; border-radius: 20px; padding: 7px 14px; }
-.topbar-right { display: flex; align-items: center; gap: 10px; }
-.stats { display: flex; gap: 10px; align-items: center; border-radius: 20px; padding: 8px 12px; font-size: 12px; }
+.brand { font-family: var(--font-display); font-style: italic; font-weight: 600; font-size: 21px; letter-spacing: -0.02em; color: var(--ink); white-space: nowrap; }
+.topbar-right { display: flex; align-items: center; gap: 7px; color: var(--ink); }
+.stats { display: flex; gap: 10px; align-items: center; height: 38px; border-radius: 20px; padding: 0 12px; font-size: 12px; }
 .stats b { font-weight: 600; }
-.lang { border: 0; border-radius: 20px; padding: 8px 11px; font-size: 12px; font-weight: 700; letter-spacing: 0.06em; color: inherit; cursor: pointer; }
+.lang { height: 38px; border-radius: 20px; padding: 0 11px; font-size: 12px; font-weight: 700; letter-spacing: 0.06em; color: inherit; cursor: pointer; }
 .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 5px; vertical-align: 0; }
 .iconbtn {
-  width: 44px; height: 44px; border-radius: 50%; display: flex; align-items: center; justify-content: center;
+  width: 38px; height: 38px; border-radius: 50%; display: flex; align-items: center; justify-content: center;
   cursor: pointer; position: relative; padding: 0;
 }
 .badge {
@@ -104,8 +113,17 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, a:focus-visib
   max-width: 560px; margin: 0 auto;
 }
 .bottom > * { pointer-events: auto; }
-.hint { align-self: center; font-size: 12px; color: var(--ink-soft); padding: 6px 12px; border-radius: 14px; transition: opacity 0.4s; }
-.hint.gone { opacity: 0; pointer-events: none; }
+.hero { text-align: center; pointer-events: none !important; padding: 0 6px 6px; animation: rise 0.9s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+.hero h1 { margin: 0; font-family: var(--font-display); font-weight: 600; font-size: clamp(27px, 7.6vw, 38px); line-height: 1.06; letter-spacing: -0.028em; text-wrap: balance; }
+.hero h1 em { color: var(--accent); }
+.hero p { margin: 9px 0 0; font-size: 12.5px; color: var(--ink-soft); }
+.hero { transition: opacity 0.35s; }
+[data-near="true"] .hero { opacity: 0; animation: none; }
+/* a quiet shade under the controls, so they stay readable over bright land */
+.space ~ .bottom::before { content: ""; position: fixed; z-index: -1; left: 0; right: 0; bottom: 0; height: 260px; pointer-events: none; opacity: 0; transition: opacity 0.35s; background: linear-gradient(transparent, rgba(5, 7, 13, 0.72)); }
+[data-sky="day"] .space ~ .bottom::before { background: linear-gradient(transparent, rgba(255, 255, 255, 0.8)); }
+[data-near="true"] .bottom::before { opacity: 1 !important; }
+@keyframes rise { from { opacity: 0; transform: translateY(14px); } }
 
 .pill { display: flex; align-items: center; gap: 10px; border-radius: 30px; padding: 6px 6px 6px 18px; height: 60px; }
 .pill input { flex: 1; min-width: 0; border: none; background: transparent; outline: none; font: inherit; font-size: 16px; color: var(--ink); }
@@ -326,7 +344,8 @@ textarea.field { min-height: 130px; resize: vertical; line-height: 1.45; }
 .budget-note { margin: 2px 0 0; font-size: 11.5px; color: var(--ink-soft); line-height: 1.45; }
 .tips ul { margin: 6px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; font-size: 13.5px; line-height: 1.45; }
 
-.attribution { position: fixed; z-index: 5; left: 16px; top: calc(env(safe-area-inset-top, 0px) + 62px); font-size: 9px; color: rgba(30, 40, 50, 0.72); background: rgba(255, 255, 255, 0.6); padding: 1px 6px; border-radius: 6px; pointer-events: none; }
+.attribution { position: fixed; z-index: 5; left: 16px; top: calc(env(safe-area-inset-top, 0px) + 56px); font-size: 9px; letter-spacing: 0.01em; color: rgba(255, 255, 255, 0.6); text-shadow: 0 0 3px rgba(0, 0, 0, 0.7); pointer-events: none; }
+[data-sky="day"][data-near="false"] .attribution { color: rgba(34, 38, 44, 0.6); text-shadow: none; }
 .loading { position: fixed; inset: 0; z-index: 2; display: flex; align-items: center; justify-content: center; color: #5b6570; font-size: 13px; pointer-events: none; transition: opacity 0.4s; }
 
 @media (prefers-reduced-motion: reduce) {

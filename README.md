@@ -85,7 +85,8 @@ app/
   manifest.ts           → instalación como app (PWA)
 components/
   App.tsx               → pantallas, estado y flujos
-  GlobeCanvas.tsx       → globo 3D (react-globe.gl): cámara, zoom, alfileres, arcos
+  GlobeCanvas.tsx       → globo 3D (react-globe.gl): cámara, zoom, alfileres
+  globeLook.ts          → aspecto del globo: sol, atmósfera, nubes, estrellas, fronteras y líneas de ruta
   Sheet.tsx             → hojas deslizables inferiores
   PickSheet.tsx         → «¿Cuáles te han gustado?»
   PlannerSheet.tsx      → «Crea tu viaje»
@@ -122,3 +123,7 @@ npm run build
 - Leer TikTok depende de un resolvedor público no oficial (tikwm). Si deja de funcionar, cámbialo con `TIKTOK_RESOLVER_URL` o edita `lib/video.ts`; la app sigue usando la web de TikTok y su oEmbed como respaldo.
 - Instagram solo deja leer la descripción y la portada desde fuera.
 - Las fotos vienen de Wikipedia: los lugares muy pequeños pueden no tener.
+
+## Texturas del globo
+
+`earth-clouds.jpg` (nubes, reducida del ejemplo «clouds» del paquete npm `globe.gl`; procede de los mapas de nubes de la Blue Marble de la NASA) y `earth-night.jpg` (luces de ciudad, reducida del paquete npm `three-globe`).

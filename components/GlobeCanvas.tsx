@@ -5,9 +5,11 @@
 import Globe, { type GlobeMethods } from "react-globe.gl";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
-import { LineSegments2 } from "three/examples/jsm/lines/LineSegments2.js";
-import { LineSegmentsGeometry } from "three/examples/jsm/lines/LineSegmentsGeometry.js";
-import { LineMaterial } from "three/examples/jsm/lines/LineMaterial.js";
+import type { LineMaterial } from "three/examples/jsm/lines/LineMaterial.js";
+import {
+  LIGHT_FRAGMENT, LIGHT_UNIFORMS, addSky, borderOpacity, disposeLeg, followCamera, lookAt, makeBorders, makeLeg, makeLook, tickLeg,
+  type Leg, type LegMesh, type LookUniforms, type Sky,
+} from "./globeLook";
 import type { Pin, Route } from "@/lib/types";
 import { altitudeForSpread, distanceKm, wholeGlobeAltitude } from "@/lib/geo";
 import { loadMorePlaces, visibleLabels, type PlaceLabel } from "@/lib/labels";
@@ -38,6 +40,8 @@ uniform sampler2D uSeaMask;
 uniform sampler2D uSeaRef;
 uniform vec2 uSeaMaskTexel;
 varying vec3 vGlobePos;
+float gWater = 0.0;   // how much of this pixel is water, for the sun's glint
+vec2 gUv = vec2(0.0); // where on the Earth it is, for the clouds
 `;
 
 // lat/lng from object space. three-globe places a point at
@@ -51,6 +55,7 @@ const OCEAN_FRAGMENT = `
   float lng = degrees(atan(vGlobePos.z, -vGlobePos.x)) - 90.0;
   lng = mod(lng + 540.0, 360.0) - 180.0;
   vec2 guv = vec2((lng + 180.0) / 360.0, (lat + 90.0) / 180.0);
+  gUv = guv;
 
   float sea = texture2D(uSeaMask, guv).r;
   // Sea here and sea one texel in every direction means open water, far enough from any
@@ -75,34 +80,38 @@ const OCEAN_FRAGMENT = `
   vec3 ref = pow(max(texture2D(uSeaRef, guv).rgb, vec3(0.0)), vec3(1.0 / 2.2));
   float depth = smoothstep(0.011, 0.46, dot(ref, vec3(0.3, 0.59, 0.11)));
   vec3 painted = depth < 0.5
-    ? mix(vec3(0.050, 0.145, 0.285), vec3(0.095, 0.275, 0.445), depth * 2.0)
-    : mix(vec3(0.095, 0.275, 0.445), vec3(0.235, 0.510, 0.635), depth * 2.0 - 1.0);
+    ? mix(vec3(0.075, 0.135, 0.285), vec3(0.060, 0.300, 0.420), depth * 2.0)
+    : mix(vec3(0.060, 0.300, 0.420), vec3(0.150, 0.560, 0.580), depth * 2.0 - 1.0); // navy to teal, measured on NASA's Blue Marble
   // Near the coast, carry the tile's own colour variation into the paint: that is the
   // surf, the reefs and the river plumes, and it is worth keeping.
   painted += (sc - lum) * 0.40 * (1.0 - open);
 
   float water = max(fine, open);
+  gWater = water;
   sc = mix(sc, clamp(painted, 0.0, 1.0), water);
   diffuseColor.rgb = pow(sc, vec3(2.2));
 }
 #endif
 `;
 
-/** Teaches one textured material to paint its own water. Safe to call twice. */
-function paintOcean(mat: THREE.Material, mask: THREE.Texture, ref: THREE.Texture) {
+/** Teaches one textured material to paint its own water and light itself. Safe to call twice. */
+interface Paint { mask: THREE.Texture; ref: THREE.Texture; look: LookUniforms }
+function paintOcean(mat: THREE.Material, { mask, ref, look }: Paint) {
   const m = mat as THREE.Material & { __ocean?: boolean };
   if (m.__ocean) return;
   m.__ocean = true;
   m.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, look); // shared, so moving the sun moves it for every tile
     shader.uniforms.uSeaMask = { value: mask };
     shader.uniforms.uSeaRef = { value: ref };
     shader.uniforms.uSeaMaskTexel = { value: new THREE.Vector2(1 / 1024, 1 / 512) };
     shader.vertexShader = shader.vertexShader
-      .replace("void main() {", "varying vec3 vGlobePos;\nvoid main() {")
-      .replace("#include <begin_vertex>", "#include <begin_vertex>\n  vGlobePos = position;");
+      .replace("void main() {", "varying vec3 vGlobePos;\nvarying vec3 vWorldGlobe;\nvoid main() {")
+      .replace("#include <begin_vertex>", "#include <begin_vertex>\n  vGlobePos = position;\n  vWorldGlobe = (modelMatrix * vec4(position, 1.0)).xyz;");
     shader.fragmentShader = shader.fragmentShader
-      .replace("void main() {", `${OCEAN_UNIFORMS}\nvoid main() {`)
-      .replace("#include <map_fragment>", `#include <map_fragment>\n${OCEAN_FRAGMENT}`);
+      .replace("void main() {", `${OCEAN_UNIFORMS}\n${LIGHT_UNIFORMS}\nvoid main() {`)
+      .replace("#include <map_fragment>", `#include <map_fragment>\n${OCEAN_FRAGMENT}`)
+      .replace("#include <opaque_fragment>", `#include <opaque_fragment>\n${LIGHT_FRAGMENT}`);
   };
   m.needsUpdate = true;
 }
@@ -116,6 +125,7 @@ interface Props {
   trips?: Route[]; // saved trips, drawn as glowing traces when they aren't the open route
   revealed: number; // how many route stops are visible (staged reveal)
   focus: Focus | null;
+  sky: Sky;
   bottomInset: number; // px covered by the bottom UI, so the globe sits above it
   onGlobeTap: (lat: number, lng: number) => void;
   onPinTap: (id: string) => void;
@@ -134,7 +144,6 @@ type Marker =
 
 // Neon colours for saved trips, one per trip, so overlapping trips stay apart.
 const TRIP_COLORS = ["#3ff0ff", "#ff5fd7", "#b8ff3c", "#ffcf3f", "#9d8bff", "#ff8a4c"];
-const rgbOf = (hex: string) => { const c = new THREE.Color(hex); return `${Math.round(c.r * 255)},${Math.round(c.g * 255)},${Math.round(c.b * 255)}`; };
 
 const HOME = { lat: 28, lng: 8 };
 const R = 100; // globe.gl radius in scene units
@@ -189,7 +198,7 @@ type TileEngine = {
   add: (...objs: THREE.Object3D[]) => THREE.Object3D;
 };
 
-function setupTileEngine(scene: THREE.Object3D, mask: THREE.Texture, ref: THREE.Texture, thresholds: number[]): TileEngine | null {
+function setupTileEngine(scene: THREE.Object3D, paint: Paint, thresholds: number[]): TileEngine | null {
   let found: TileEngine | null = null;
   scene.traverse((o) => {
     const e = o as unknown as TileEngine;
@@ -204,14 +213,14 @@ function setupTileEngine(scene: THREE.Object3D, mask: THREE.Texture, ref: THREE.
     e.add = (...objs: THREE.Object3D[]) => {
       for (const obj of objs) {
         const mat = (obj as THREE.Mesh).material;
-        if (mat) for (const m of Array.isArray(mat) ? mat : [mat]) paintOcean(m, mask, ref);
+        if (mat) for (const m of Array.isArray(mat) ? mat : [mat]) paintOcean(m, paint);
       }
       return add(...objs);
     };
     // Tiles already in place when we get here (the first level loads fast).
     (o as THREE.Object3D).traverse((c) => {
       const mat = (c as THREE.Mesh).material;
-      if (mat) for (const m of Array.isArray(mat) ? mat : [mat]) paintOcean(m, mask, ref);
+      if (mat) for (const m of Array.isArray(mat) ? mat : [mat]) paintOcean(m, paint);
     });
   });
   return found;
@@ -244,7 +253,7 @@ function cssColor(name: string, fallback: string) {
 }
 
 export default function GlobeCanvas(props: Props) {
-  const { pins, route, revealed, focus, bottomInset, trips = [] } = props;
+  const { pins, route, revealed, focus, bottomInset, sky, trips = [] } = props;
   const globeRef = useRef<GlobeMethods | undefined>(undefined);
   const { w, h } = useViewport();
   const [ready, setReady] = useState(false);
@@ -291,34 +300,26 @@ export default function GlobeCanvas(props: Props) {
     loadMorePlaces().then((ok) => { if (ok) setView((v) => ({ ...v })); });
   }, []);
 
-  // Country borders.
-  //
-  // A single white hairline vanishes over bright ground — deserts, snow, the dry
-  // mountains of Central Asia — which is where borders matter most, because there is no
-  // coastline to read the shape from. The fix is the standard cartographic one: a wider
-  // dark line underneath and a thin bright line on top, so the pair carries its own
-  // contrast onto any background.
-  //
-  // That needs real line width, which WebGL does not give plain lines (linewidth is
-  // ignored almost everywhere), hence three's instanced fat lines. ~19k segments, two
-  // passes, one draw call each.
-  // LineMaterial's `resolution` setter COPIES the vector it is given, so handing it one
-  // at construction and mutating that later silently does nothing — the uniform stays at
-  // its default and the lines render hundreds of times too thick. Always reach through to
-  // the live uniform instead. tests/lines.test.ts pins this down.
-  const borderMats = useRef<LineMaterial[]>([]);
-  const sizeBorders = useCallback((mats: LineMaterial[]) => {
-    const dpr = Math.min(typeof window === "undefined" ? 1 : window.devicePixelRatio || 1, 2);
-    for (const m of mats) m.resolution.set(Math.max(1, w * dpr), Math.max(1, h * dpr));
+  // Country borders: one hairline. It used to be a white line over a dark halo, which was
+  // legible on any ground but drowned Africa and Europe in white; a single thin, partly
+  // transparent line lets the land show through and still marks the shape.
+  const borderMat = useRef<LineMaterial | null>(null);
+  const legs = useRef(new Map<string, LegMesh>());
+  const pixelRatio = () => Math.min(typeof window === "undefined" ? 1 : window.devicePixelRatio || 1, 2);
+  // LineMaterial's `resolution` setter COPIES the vector it is given: always write through
+  // to the live uniform (tests/lines.test.ts pins this down). In CSS pixels, so widths are
+  // CSS pixels too.
+  const sizeLines = useCallback(() => {
+    const all = [borderMat.current, ...[...legs.current.values()].flatMap((l) => l.mats)];
+    for (const m of all) m?.resolution.set(Math.max(1, w), Math.max(1, h));
   }, [w, h]);
-  useEffect(() => { sizeBorders(borderMats.current); }, [sizeBorders]);
+  useEffect(() => { sizeLines(); }, [sizeLines]);
 
   useEffect(() => {
     const g = globeRef.current;
     if (!ready || !g) return;
     let live = true;
-    const added: THREE.Object3D[] = [];
-    const mats: LineMaterial[] = [];
+    let added: ReturnType<typeof makeBorders> | null = null;
     fetch("/borders.json").then((r) => r.json()).then((data: number[][]) => {
       if (!live) return;
       const pos: number[] = [];
@@ -330,40 +331,39 @@ export default function GlobeCanvas(props: Props) {
           prev = cur;
         }
       }
-      const geo = new LineSegmentsGeometry();
-      geo.setPositions(pos);
-      // halo first, then the bright core on top of it
-      // Widths are in drawing-buffer pixels, so on a 2x screen these are roughly a 1 px
-      // white line with half a pixel of dark edge either side: about as fine as the old
-      // hairline, but it no longer disappears over desert.
-      for (const [color, width, opacity, order] of [["#0b1720", 3.6, 0.5, 1], ["#ffffff", 1.8, 0.88, 2]] as const) {
-        const mat = new LineMaterial({
-          color: new THREE.Color(color).getHex(),
-          linewidth: width,
-          transparent: true,
-          opacity,
-          depthWrite: false,
-        });
-        const mesh = new LineSegments2(geo, mat);
-        mesh.renderOrder = order;
-        mesh.frustumCulled = false; // one mesh wrapping the whole globe
-        g.scene().add(mesh);
-        added.push(mesh);
-        mats.push(mat);
-      }
-      borderMats.current = mats;
-      sizeBorders(mats); // before the first frame, never after
+      added = makeBorders(pos);
+      added.mat.opacity = borderOpacity(viewRef.current.alt);
+      borderMat.current = added.mat;
+      sizeLines(); // before the first frame, never after
+      g.scene().add(added.mesh);
     }).catch(() => { /* borders are decoration */ });
     return () => {
       live = false;
-      for (const m of added) {
-        g.scene().remove(m);
-        (m as LineSegments2).geometry.dispose(); // shared, so disposing twice is a no-op
-      }
-      for (const m of mats) m.dispose();
-      borderMats.current = [];
+      if (added) { g.scene().remove(added.mesh); added.mesh.geometry.dispose(); added.mat.dispose(); }
+      borderMat.current = null;
     };
-  }, [ready, sizeBorders]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready]);
+
+  // Sun, sky and the moving light on the routes, once per frame.
+  useEffect(() => {
+    const g = globeRef.current;
+    if (!ready || !g) return;
+    const scene = g.scene(), look = seaTex.look;
+    const removeSky = addSky(scene, look, pixelRatio());
+    let raf = 0;
+    const tick = () => {
+      const now = performance.now() / 1000;
+      followCamera(look, g.camera(), reduceMotion.current ? 0 : now);
+      const target = handlers.current.sky === "night" ? 1 : 0;
+      look.uNight.value += (target - look.uNight.value) * 0.09;
+      for (const l of legs.current.values()) tickLeg(l, now, reduceMotion.current);
+      raf = requestAnimationFrame(tick);
+    };
+    tick();
+    return () => { cancelAnimationFrame(raf); removeSky(); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready]);
 
   // Where the camera is looking, updated a few times a second while moving; drives place labels.
   const [view, setView] = useState({ lat: HOME.lat, lng: HOME.lng, alt: 2.3 });
@@ -424,7 +424,7 @@ export default function GlobeCanvas(props: Props) {
     ref.minFilter = THREE.LinearMipmapLinearFilter;
     ref.generateMipmaps = true;
     ref.colorSpace = THREE.SRGBColorSpace;
-    return { mask, ref };
+    return { mask, ref, look: makeLook() } satisfies Paint;
   }, []);
 
   // Phong material: globe.gl fills in the colour map + bump map; we add ocean glints.
@@ -433,7 +433,7 @@ export default function GlobeCanvas(props: Props) {
     const m = new THREE.MeshPhongMaterial({ shininess: 16 });
     m.specularMap = seaTex.mask;
     m.specular = new THREE.Color("#3a4c5e");
-    paintOcean(m, seaTex.mask, seaTex.ref);
+    paintOcean(m, seaTex);
     return m;
   }, [seaTex, w, h]);
 
@@ -447,7 +447,7 @@ export default function GlobeCanvas(props: Props) {
     if (!g) return;
     g.renderer().setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     sharpenTextures(g.scene(), g.renderer());
-    tileEngine.current = setupTileEngine(g.scene(), seaTex.mask, seaTex.ref, tileThresholds(w / Math.max(1, h), TILE_PX));
+    tileEngine.current = setupTileEngine(g.scene(), seaTex, tileThresholds(w / Math.max(1, h), TILE_PX));
     const c = g.controls();
     c.enableDamping = true;
     c.dampingFactor = 0.08;
@@ -465,6 +465,9 @@ export default function GlobeCanvas(props: Props) {
       if (resumeTimer.current) clearTimeout(resumeTimer.current);
       resumeTimer.current = setTimeout(() => setAutoRotate(!handlers.current.route), 9000);
     });
+    lookAt(seaTex.look, homeAltitude());
+    seaTex.look.uNight.value = handlers.current.sky === "night" ? 1 : 0;
+    if ((window as any).__dbg) (window as any).__globe = g; // capture script only
     g.pointOfView({ ...HOME, altitude: homeAltitude() }, 0);
     viewRef.current = { ...HOME, alt: homeAltitude() };
     setView(viewRef.current);
@@ -491,7 +494,7 @@ export default function GlobeCanvas(props: Props) {
     sharpenTimer.current = setInterval(() => {
       const gg = globeRef.current;
       if (gg) {
-        tileEngine.current = setupTileEngine(gg.scene(), seaTex.mask, seaTex.ref, tileThresholds(w / Math.max(1, h), TILE_PX)) ?? tileEngine.current;
+        tileEngine.current = setupTileEngine(gg.scene(), seaTex, tileThresholds(w / Math.max(1, h), TILE_PX)) ?? tileEngine.current;
         sharpenTextures(gg.scene(), gg.renderer());
       }
       if (--left <= 0 && sharpenTimer.current) { clearInterval(sharpenTimer.current); sharpenTimer.current = null; }
@@ -507,11 +510,13 @@ export default function GlobeCanvas(props: Props) {
     // far away it gives the globe its shape; up close its coarse normals smear exactly
     // the detail the satellite tiles are providing, which is why mountains looked worse
     // the further you zoomed. Fade it out as the camera comes in.
+    lookAt(seaTex.look, pov.altitude);
+    if (borderMat.current) borderMat.current.opacity = borderOpacity(pov.altitude);
     material.bumpScale = pov.altitude > 0.45 ? 7 : Math.max(0, (pov.altitude - 0.12) * 21);
     const q = Math.round(Math.min(3, Math.max(0.05, pov.altitude)) * 20) / 20;
     setAlt((prev) => (prev === q ? prev : q));
     trackView(pov);
-  }, [trackView, scheduleSharpen, material]);
+  }, [trackView, scheduleSharpen, material, seaTex]);
 
   // Camera flights
   useEffect(() => {
@@ -557,8 +562,18 @@ export default function GlobeCanvas(props: Props) {
     const g = ready ? globeRef.current : undefined;
     if (!g) return cand.slice(0, 40);
     const boxes: { x1: number; x2: number; y1: number; y2: number }[] = [];
+    // The open route's own names come first: nothing may sit underneath them.
+    for (const m of pinMarkers) {
+      if (m.kind !== "stop") continue;
+      const p = g.getScreenCoords(m.lat, m.lng, 0.005);
+      if (!p || !Number.isFinite(p.x)) continue;
+      const len = 44 + m.name.length * 7, left = p.x > w * 0.5;
+      boxes.push({ x1: p.x - (left ? len : 16), x2: p.x + (left ? 16 : len), y1: p.y - 13, y2: p.y + 13 });
+    }
     const out: PlaceLabel[] = [];
     for (const l of cand) {
+      // Names crowding the edge of the globe hang in mid-air; leave that rim clean.
+      if (distanceKm(view, l) > 6371 * Math.acos(1 / (1 + view.alt)) * 0.7) continue;
       const p = g.getScreenCoords(l.lat, l.lng, 0.005);
       if (!p || !Number.isFinite(p.x)) continue;
       // Rough text width, in step with the font sizes in globals.css: city names got
@@ -574,6 +589,16 @@ export default function GlobeCanvas(props: Props) {
     }
     return out;
   }, [view, pinMarkers, ready, w, h, bottomInset]);
+  // Put each stop's name on whichever side has room, now that the camera has moved.
+  useEffect(() => {
+    document.documentElement.dataset.near = String(view.alt < 1.15); // the headline steps aside up close
+    const id = setTimeout(() => document.querySelectorAll<HTMLElement>(".mk-label, .mk-trip").forEach((el) => {
+      const r = el.parentElement!.getBoundingClientRect(), x = r.left + r.width / 2;
+      if (x > w * 0.5) el.classList.add("mk-label--left");
+      else el.classList.remove("mk-label--left");
+    }), 60);
+    return () => clearTimeout(id);
+  }, [view, w]);
   const markers = useMemo(() => [...labels, ...pinMarkers], [labels, pinMarkers]);
 
   // Place names don't take pointer events (so you can start a drag on top of one);
@@ -639,33 +664,36 @@ export default function GlobeCanvas(props: Props) {
     return el;
   }, []);
 
-  // ---------- route arcs: a soft base line plus a light that travels along it ----------
-  // Saved trips: a wide faint halo, a thin bright core and a slow light running along it.
-  const arcs = useMemo(() => {
-    const out: object[] = [];
+  // ---------- route lines ----------
+  // Saved trips are quieter and hug the ground; the open route arcs higher and is brighter.
+  const wanted = useMemo(() => {
+    const out: Leg[] = [];
     for (const { t, color } of shownTrips) {
-      const rgb = rgbOf(color);
-      for (let i = 0; i < t.stops.length - 1; i++) {
-        const a = t.stops[i], b = t.stops[i + 1];
-        const seg = { startLat: a.lat, startLng: a.lng, endLat: b.lat, endLng: b.lng, rgb };
-        out.push({ ...seg, layer: "glow", key: `${t.id}-g${i}` });
-        out.push({ ...seg, layer: "core", key: `${t.id}-c${i}` });
-        out.push({ ...seg, layer: "spark", key: `${t.id}-s${i}`, phase: (i * 0.61) % 2 });
-      }
+      for (let i = 0; i < t.stops.length - 1; i++) out.push({ key: `${t.id}-${i}-${color}`, from: t.stops[i], to: t.stops[i + 1], color, width: 1.3, low: true });
     }
-    if (!route) return out;
-    for (let i = 0; i < Math.min(revealed, route.stops.length) - 1; i++) {
+    if (route) for (let i = 0; i < Math.min(revealed, route.stops.length) - 1; i++) {
       const a = route.stops[i], b = route.stops[i + 1];
-      const seg = { startLat: a.lat, startLng: a.lng, endLat: b.lat, endLng: b.lng };
-      out.push({ ...seg, layer: "base", key: `${route.id}-b${i}` });
-      out.push({ ...seg, layer: "flow", key: `${route.id}-f${i}` });
+      out.push({ key: `${route.id}-${i}-${a.lat},${a.lng}-${b.lat},${b.lng}-${colors.route}`, from: a, to: b, color: colors.route, width: 2 });
     }
     return out;
-  }, [route, revealed, shownTrips]);
+  }, [route, revealed, shownTrips, colors.route]);
+  useEffect(() => {
+    const g = globeRef.current;
+    if (!ready || !g) return;
+    const keep = new Set(wanted.map((l) => l.key));
+    for (const [key, l] of legs.current) if (!keep.has(key)) { g.scene().remove(l.group); disposeLeg(l); legs.current.delete(key); }
+    for (const l of wanted) {
+      if (legs.current.has(l.key)) continue;
+      const mesh = makeLeg(l, (lat, lng, alt) => g.getCoords(lat, lng, alt), performance.now() / 1000);
+      legs.current.set(l.key, mesh);
+      g.scene().add(mesh.group);
+    }
+    sizeLines();
+  }, [ready, wanted, sizeLines]);
 
   const rings = useMemo(() => (route ? route.stops.slice(0, revealed).map((s) => ({ lat: s.lat, lng: s.lng })) : []), [route, revealed]);
   const routeRgb = useMemo(() => new THREE.Color(colors.route), [colors.route]);
-  const ringColor = useCallback(() => (t: number) => `rgba(${Math.round(routeRgb.r * 255)},${Math.round(routeRgb.g * 255)},${Math.round(routeRgb.b * 255)},${(1 - t) * 0.8})`, [routeRgb]);
+  const ringColor = useCallback(() => (t: number) => `rgba(${Math.round(routeRgb.r * 255)},${Math.round(routeRgb.g * 255)},${Math.round(routeRgb.b * 255)},${(1 - t) * 0.55})`, [routeRgb]);
 
   if (!w || !h || tiles === "pending") return null;
   // Centre the globe in the free space between the header and the bottom panel.
@@ -687,10 +715,8 @@ export default function GlobeCanvas(props: Props) {
       bumpImageUrl="/textures/earth-bump.png"
       globeTileEngineUrl={tilesOn ? tileUrl : null}
       globeMaterial={material}
-      showGraticules
-      showAtmosphere
-      atmosphereColor="#8fc3ff"
-      atmosphereAltitude={0.17}
+      globeCurvatureResolution={2}
+      showAtmosphere={false}
       animateIn={false}
       onGlobeReady={handleReady}
       onZoom={handleZoom}
@@ -719,27 +745,11 @@ export default function GlobeCanvas(props: Props) {
           else if (x < w * 0.38) label.classList.remove("mk-label--left");
         }
       }}
-      arcsData={arcs}
-      arcStartLat="startLat" arcStartLng="startLng" arcEndLat="endLat" arcEndLng="endLng"
-      arcColor={(d: any) => {
-        if (d.layer === "glow") return `rgba(${d.rgb},0.2)`;
-        if (d.layer === "core") return `rgba(${d.rgb},0.95)`;
-        if (d.layer === "spark") return [`rgba(${d.rgb},0)`, "rgba(255,255,255,0.95)", `rgba(${d.rgb},0)`];
-        const rgb = `${Math.round(routeRgb.r * 255)},${Math.round(routeRgb.g * 255)},${Math.round(routeRgb.b * 255)}`;
-        return d.layer === "base" ? `rgba(${rgb},0.6)` : [`rgba(${rgb},0)`, `rgba(255,236,196,0.95)`];
-      }}
-      arcStroke={(d: any) => ({ glow: 1.5, core: 0.34, spark: 0.5, base: 0.45, flow: 0.5 } as Record<string, number>)[d.layer] * thin}
-      arcAltitudeAutoScale={(d: any) => (d.layer === "base" || d.layer === "flow" ? 0.32 : 0.14)}
-      arcDashLength={(d: any) => (d.layer === "flow" ? 0.18 : d.layer === "spark" ? 0.25 : 1)}
-      arcDashGap={(d: any) => (d.layer === "flow" ? 0.82 : d.layer === "spark" ? 1.75 : 0)}
-      arcDashInitialGap={(d: any) => (d.layer === "flow" ? 1 : d.layer === "spark" ? d.phase : 0)}
-      arcDashAnimateTime={(d: any) => (reduceMotion.current ? 0 : d.layer === "flow" ? 2600 : d.layer === "spark" ? 5200 : 0)}
-      arcsTransitionDuration={900}
       ringsData={rings}
       ringColor={ringColor}
-      ringMaxRadius={3.2}
-      ringPropagationSpeed={2.2}
-      ringRepeatPeriod={1500}
+      ringMaxRadius={3 * thin}
+      ringPropagationSpeed={1.7 * thin}
+      ringRepeatPeriod={2200}
       ringAltitude={0.003}
     />
     </>
