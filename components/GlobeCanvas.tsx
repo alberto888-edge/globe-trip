@@ -80,8 +80,8 @@ const OCEAN_FRAGMENT = `
   vec3 ref = pow(max(texture2D(uSeaRef, guv).rgb, vec3(0.0)), vec3(1.0 / 2.2));
   float depth = smoothstep(0.011, 0.46, dot(ref, vec3(0.3, 0.59, 0.11)));
   vec3 painted = depth < 0.5
-    ? mix(vec3(0.050, 0.145, 0.285), vec3(0.095, 0.275, 0.445), depth * 2.0)
-    : mix(vec3(0.095, 0.275, 0.445), vec3(0.235, 0.510, 0.635), depth * 2.0 - 1.0);
+    ? mix(vec3(0.075, 0.135, 0.285), vec3(0.060, 0.300, 0.420), depth * 2.0)
+    : mix(vec3(0.060, 0.300, 0.420), vec3(0.150, 0.560, 0.580), depth * 2.0 - 1.0); // navy to teal, measured on NASA's Blue Marble
   // Near the coast, carry the tile's own colour variation into the paint: that is the
   // surf, the reefs and the river plumes, and it is worth keeping.
   painted += (sc - lum) * 0.40 * (1.0 - open);

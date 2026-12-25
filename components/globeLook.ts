@@ -48,13 +48,16 @@ export const LIGHT_FRAGMENT = `
   // Satellite photos are dark and a little grey: lift them and give back some colour.
   vec3 base = diffuseColor.rgb;
   float g = dot(base, vec3(0.2126, 0.7152, 0.0722));
-  base = max(mix(vec3(g), base, mix(1.0, 1.12, uShade)), vec3(0.0)) * mix(mix(1.16, 1.34, uShade), 0.82, gWater);
+  base = max(mix(vec3(g), base, mix(1.0, mix(0.90, 1.0, gWater), uShade)), vec3(0.0)) * mix(mix(1.14, 1.30, uShade), 0.95, gWater);
+  base *= mix(vec3(1.0), vec3(1.07, 0.98, 0.93), uShade * (1.0 - gWater)); // warm, earthy land, as in NASA's Blue Marble
+
+  base /= 1.0 + 0.55 * smoothstep(0.55, 1.2, g * 1.3); // snow keeps its texture instead of burning out
 
   // Soft terminator. On the white page the shade stays gentle; in space it goes dark.
-  float day = smoothstep(-0.22, 0.62, sun);
+  float day = smoothstep(-0.12, 0.66, sun);
   float floorLight = mix(0.42, 0.035, uNight);
   float light = mix(1.0, mix(floorLight, 1.12, day), uShade);
-  vec3 tint = mix(vec3(1.0), mix(vec3(1.10, 0.86, 0.70), vec3(1.0), smoothstep(0.05, 0.45, sun)), uShade);
+  vec3 tint = mix(vec3(1.0), mix(vec3(1.06, 0.80, 0.80), vec3(1.0), smoothstep(0.05, 0.5, sun)), uShade);
 
   // Clouds cast a faint shadow, sampled slightly towards the sun.
   vec2 cuv = vec2(gUv.x + uCloudShift, gUv.y);
@@ -66,21 +69,21 @@ export const LIGHT_FRAGMENT = `
   // Sunlight on water: a broad sheen with a tighter core.
   vec3 h = normalize(uSun + v);
   float nh = max(dot(n, h), 0.0);
-  float glint = (pow(nh, 26.0) * 0.07 + pow(nh, 160.0) * 0.22) * gWater * uShade * day;
+  float glint = (pow(nh, 30.0) * 0.03 + pow(nh, 160.0) * 0.10) * gWater * uShade * day;
   col += vec3(1.0, 0.95, 0.86) * glint;
 
   // City lights in the shade, only in space.
   vec3 city = texture2D(uNightMap, gUv).rgb;
-  float lamp = smoothstep(0.10, 0.55, city.r);
-  col += vec3(1.0, 0.72, 0.38) * lamp * 0.9 * (1.0 - smoothstep(-0.10, 0.16, sun)) * uShade * uNight;
+  float lamp = smoothstep(0.02, 0.16, city.r);
+  col += vec3(1.0, 0.80, 0.56) * lamp * 1.9 * (1.0 - smoothstep(0.08, 0.50, sun)) * uShade * uNight;
 
   float cloud = texture2D(uCloudMap, cuv).r * uClouds;
   col = mix(col, vec3(0.96, 0.98, 1.0) * mix(0.06, 1.0, light) , cloud * 0.92);
 
   // Air: the thicker the slice of atmosphere you look through, the bluer it gets.
-  float rim = pow(1.0 - facing, 3.8);
-  vec3 air = mix(vec3(0.30, 0.56, 0.98), vec3(0.22, 0.50, 1.0), uNight);
-  col = mix(col, air * mix(1.0, light, mix(0.35, 1.0, uNight)), rim * 0.62 * uShade);
+  float rim = pow(1.0 - facing, 4.4);
+  vec3 air = mix(vec3(0.36, 0.56, 0.98), vec3(0.34, 0.46, 0.98), uNight);
+  col = mix(col, air * mix(1.0, light, mix(0.35, 1.0, uNight)), rim * 0.58 * uShade);
 
   gl_FragColor.rgb = col;
 }
@@ -128,9 +131,9 @@ void main() {
   vec3 p = cameraPosition - d * dot(cameraPosition, d);
   float h = max(length(p) - ${R}.0, 0.0) / ${R}.0;
   float lit = smoothstep(-0.75, 0.75, dot(normalize(p), uSun));
-  float thin = exp(-h * 70.0), wide = exp(-h * 17.0) * (1.0 - smoothstep(0.12, 0.2, h));
-  float a = (thin * 0.75 + wide * mix(0.26, 0.42, uNight)) * mix(mix(0.55, 0.05, uNight), 1.0, lit) * uAir;
-  vec3 col = mix(vec3(0.24, 0.52, 1.0), vec3(0.66, 0.85, 1.0), thin);
+  float thin = exp(-h * 95.0), wide = exp(-h * 17.0) * (1.0 - smoothstep(0.12, 0.2, h));
+  float a = (thin * 0.75 + wide * mix(0.24, 0.30, uNight)) * mix(mix(0.55, 0.05, uNight), 1.0, lit) * uAir;
+  vec3 col = mix(vec3(0.28, 0.44, 1.0), vec3(0.60, 0.72, 1.0), thin);
   gl_FragColor = vec4(col, clamp(a, 0.0, 1.0));
   #include <colorspace_fragment>
 }`;
@@ -212,7 +215,7 @@ export function followCamera(look: LookUniforms, cam: THREE.Camera, seconds: num
   out.copy(cam.position).normalize();
   right.setFromMatrixColumn(cam.matrixWorld, 0);
   up.setFromMatrixColumn(cam.matrixWorld, 1);
-  look.uSun.value.copy(out).multiplyScalar(0.72).addScaledVector(right, -0.62).addScaledVector(up, 0.42).normalize();
+  look.uSun.value.copy(out).multiplyScalar(0.64).addScaledVector(right, -0.72).addScaledVector(up, 0.34).normalize();
   look.uCloudShift.value = (seconds * 0.00006) % 1;
 }
 
