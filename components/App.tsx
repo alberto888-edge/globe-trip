@@ -15,6 +15,7 @@ import { riskLabel } from "@/lib/risk";
 import { dayLabels, locale, switchLang, useLang, useT, type T } from "@/lib/i18n";
 import { stopDays } from "@/lib/itinerary";
 import type { Focus } from "./GlobeCanvas";
+import type { Sky } from "./globeLook";
 import Sheet from "./Sheet";
 import PlacePhoto from "./PlacePhoto";
 import PickSheet from "./PickSheet";
@@ -53,6 +54,9 @@ export default function App() {
   const [pins, setPins] = usePersistentState<Pin[]>("gt:pins", SEED_PINS);
   const [trips, setTrips] = usePersistentState<Route[]>("gt:trips", []);
   const [route, setRoute, routeLoaded] = usePersistentState<Route | null>("gt:route", null);
+  // What is behind the globe: deep space, or the white page.
+  const [sky, setSky] = usePersistentState<Sky>("gt:sky", "night");
+  useEffect(() => { document.documentElement.dataset.sky = sky; }, [sky]);
   const [hinted, setHinted] = usePersistentState<boolean>("gt:hinted", false);
 
   const [revealed, setRevealed] = useState(99);
@@ -326,18 +330,7 @@ export default function App() {
 
   return (
     <>
-      <svg className="watermark" viewBox="0 0 400 800" preserveAspectRatio="xMidYMid slice" fill="none" strokeWidth="0.9" aria-hidden="true">
-        {/* an old chart: graticule, rhumb lines from two compass roses, degree marks */}
-        {[-3, -2, -1, 0, 1, 2, 3].map((k) => <ellipse key={`m${k}`} cx="200" cy="330" rx={Math.abs(k) * 82 || 0.5} ry="250" />)}
-        {[-2, -1, 0, 1, 2].map((k) => <path key={`p${k}`} d={`M-40 ${330 + k * 92}Q200 ${330 + k * 80} 440 ${330 + k * 92}`} />)}
-        <circle cx="200" cy="330" r="250" />
-        <g opacity="0.7">{Array.from({ length: 16 }, (_, i) => { const a = (i * Math.PI) / 8; return <path key={i} d={`M60 690L${60 + Math.cos(a) * 520} ${690 + Math.sin(a) * 520}`} />; })}</g>
-        <g opacity="0.7">{Array.from({ length: 16 }, (_, i) => { const a = (i * Math.PI) / 8; return <path key={i} d={`M350 70L${350 + Math.cos(a) * 520} ${70 + Math.sin(a) * 520}`} />; })}</g>
-        <g transform="translate(60,690)"><circle r="30" /><circle r="22" /><path d="M0-44L6-6L44 0L6 6L0 44L-6 6L-44 0L-6-6Z" /><text y="-50" textAnchor="middle">N</text></g>
-        <g transform="translate(350,70)"><circle r="20" /><path d="M0-30L4-4L30 0L4 4L0 30L-4 4L-30 0L-4-4Z" /></g>
-        {[0, 30, 60, 90, 120, 150].map((d, i) => <text key={d} x={18 + i * 70} y="788">{d}°</text>)}
-        {[60, 30, 0, 30, 60].map((d, i) => <text key={i} x="6" y={150 + i * 92}>{d}°</text>)}
-      </svg>
+      <div className="space" aria-hidden="true" />
 
       {!globeReady && <div className="loading">{t("Cargando la Tierra…", "Loading the Earth…")}</div>}
 
@@ -349,6 +342,7 @@ export default function App() {
           onTripTap={(id) => { const t = trips.find((x) => x.id === id); if (t) { setSheet(null); showRoute(t); } }}
           revealed={revealed}
           focus={focus}
+          sky={sky}
           bottomInset={bottomInset}
           onReady={() => setGlobeReady(true)}
           onInteract={() => { if (!hinted) setHinted(true); }}
@@ -363,8 +357,14 @@ export default function App() {
       </div>
 
       <header className="topbar">
-        <span className="brand glass">Globe Trip</span>
+        <span className="brand">Globe Trip</span>
         <div className="topbar-right">
+          <button className="iconbtn glass" type="button" onClick={() => setSky(sky === "night" ? "day" : "night")}
+            aria-label={sky === "night" ? t("Fondo claro", "Light background") : t("Fondo de espacio", "Space background")}>
+            {sky === "night"
+              ? <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4.2" /><path d="M12 2.8v2M12 19.2v2M2.8 12h2M19.2 12h2M5.5 5.5l1.4 1.4M17.1 17.1l1.4 1.4M18.5 5.5l-1.4 1.4M6.9 17.1l-1.4 1.4" /></svg>
+              : <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" aria-hidden="true"><path d="M20 14.2A8.2 8.2 0 0 1 9.8 4a8.2 8.2 0 1 0 10.2 10.2z" /></svg>}
+          </button>
           <button className="lang glass mono" type="button" onClick={() => switchLang(lang === "es" ? "en" : "es")}
             aria-label={lang === "es" ? "Switch to English" : "Cambiar a español"}>{lang === "es" ? "EN" : "ES"}</button>
           <span className="stats glass mono" aria-label={t(`${visited} lugares visitados, ${wish} por visitar`, `${visited} places visited, ${wish} to visit`)}>
@@ -379,25 +379,12 @@ export default function App() {
       </header>
 
       <div className="bottom" ref={bottomRef}>
-        <span className={`hint glass ${hinted || route || analysis ? "gone" : ""}`}>{t("Arrastra para girar · toca para marcar", "Drag to spin · tap to pin")}</span>
-
-        {/* The LSSI requires the legal notice to be permanently reachable, so these
-            stay on screen whenever the app is idle. */}
-        {!route && !analysis && (lang === "es" ? (
-          <nav className="legal-links">
-            <Link href="/legal/aviso-legal">Aviso legal</Link>
-            <Link href="/legal/privacidad">Privacidad</Link>
-            <Link href="/legal/cookies">Cookies</Link>
-            <Link href="/legal/afiliacion">Afiliación</Link>
-          </nav>
-        ) : (
-          <nav className="legal-links">
-            <Link href="/legal/en/legal-notice">Legal notice</Link>
-            <Link href="/legal/en/privacy">Privacy</Link>
-            <Link href="/legal/en/cookies">Cookies</Link>
-            <Link href="/legal/en/affiliates">Affiliates</Link>
-          </nav>
-        ))}
+        {!route && !analysis && (
+          <div className="hero">
+            <h1>{t("Convierte un vídeo de viajes", "Turn any travel video")} <em>{t("en un viaje de verdad.", "into a real trip.")}</em></h1>
+            {!hinted && <p>{t("Arrastra para girar · toca para marcar", "Drag to spin · tap to pin")}</p>}
+          </div>
+        )}
 
         {analysis && (
           <section className="analysis glass" aria-live="polite">
@@ -459,6 +446,24 @@ export default function App() {
             {!route && EXAMPLES.map((ex) => <button key={ex.routeId} type="button" className="quick-ex" onClick={() => runDemo(ex.routeId)}>{ex.label}</button>)}
           </div>
         )}
+
+        {/* The LSSI requires the legal notice to be permanently reachable, so these
+            stay on screen whenever the app is idle. */}
+        {!route && !analysis && (lang === "es" ? (
+          <nav className="legal-links">
+            <Link href="/legal/aviso-legal">Aviso legal</Link>
+            <Link href="/legal/privacidad">Privacidad</Link>
+            <Link href="/legal/cookies">Cookies</Link>
+            <Link href="/legal/afiliacion">Afiliación</Link>
+          </nav>
+        ) : (
+          <nav className="legal-links">
+            <Link href="/legal/en/legal-notice">Legal notice</Link>
+            <Link href="/legal/en/privacy">Privacy</Link>
+            <Link href="/legal/en/cookies">Cookies</Link>
+            <Link href="/legal/en/affiliates">Affiliates</Link>
+          </nav>
+        ))}
       </div>
 
       {/* ---------- sheets ---------- */}

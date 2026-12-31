@@ -35,6 +35,17 @@ test("el GLSL del océano es sintácticamente válido", () => {
   parser.parse(code); // throws on a syntax error
 });
 
+test("el GLSL de la luz (sol, nubes, aire) es sintácticamente válido", async () => {
+  const { LIGHT_UNIFORMS, LIGHT_FRAGMENT, AIR_FRAGMENT } = await import("../components/globeLook");
+  parser.parse([
+    "precision highp float;", "uniform vec3 cameraPosition;", glslConst("OCEAN_UNIFORMS"), LIGHT_UNIFORMS,
+    "void main() {", "  vec4 diffuseColor = vec4(1.0);", LIGHT_FRAGMENT, "}",
+  ].join("\n"));
+  parser.parse(AIR_FRAGMENT.replace("#include <colorspace_fragment>", ""));
+  for (const name of ["lambert", "phong"] as const)
+    assert.ok(THREE.ShaderLib[name].fragmentShader.includes("#include <opaque_fragment>"), `${name}: falta opaque_fragment`);
+});
+
 test("los puntos de injerto siguen existiendo en los shaders de three", () => {
   // If three ever renames these, the replaces below fail silently and the ocean just
   // never appears. Better to fail here.

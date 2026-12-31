@@ -27,3 +27,17 @@ test("escribir sobre el uniform vivo sí cambia el ancho efectivo", () => {
   assert.ok(m.resolution.y > 100, "una resolución sin fijar dibuja líneas gigantes");
   m.dispose();
 });
+
+test("fronteras y rutas: finas, y con el color y el desvanecido injertados", async () => {
+  const { makeBorders, makeLeg, disposeLeg, BORDER_WIDTH } = await import("../components/globeLook");
+  assert.ok(BORDER_WIDTH <= 1, "las fronteras no pasan de 1 px");
+  const b = makeBorders([100, 0, 0, 0, 100, 0]);
+  assert.ok(b.mat.fragmentShader.includes("vFace )"), "three ha cambiado LineMaterial: el injerto no entra");
+  assert.ok(b.mat.vertexShader.includes("vFace = dot"));
+  const unit = (lat: number, lng: number) => { const f = Math.PI / 180; return { x: Math.cos(lat * f) * Math.sin(lng * f), y: Math.sin(lat * f), z: Math.cos(lat * f) * Math.cos(lng * f) }; };
+  const leg = makeLeg({ key: "k", from: { lat: 34.7, lng: 135.5 }, to: { lat: 35.7, lng: 139.7 }, color: "#f0b54e", width: 2 }, unit, 0);
+  for (const m of leg.mats) assert.ok(m.fragmentShader.includes("uDraw ) discard"));
+  const pos = (leg.group.children[0] as THREE.Mesh).geometry.getAttribute("instanceStart");
+  for (let i = 0; i < pos.count; i++) assert.ok(Number.isFinite(pos.getX(i)));
+  disposeLeg(leg);
+});
