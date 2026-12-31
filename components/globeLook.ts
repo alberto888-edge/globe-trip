@@ -74,8 +74,8 @@ export const LIGHT_FRAGMENT = `
 
   // City lights in the shade, only in space.
   vec3 city = texture2D(uNightMap, gUv).rgb;
-  float lamp = smoothstep(0.02, 0.16, city.r);
-  col += vec3(1.0, 0.80, 0.56) * lamp * 1.9 * (1.0 - smoothstep(0.08, 0.50, sun)) * uShade * uNight;
+  float lamp = smoothstep(0.03, 0.75, city.r);
+  col += vec3(1.0, 0.76, 0.46) * lamp * 1.25 * (1.0 - smoothstep(0.0, 0.38, sun)) * uShade * uNight;
 
   float cloud = texture2D(uCloudMap, cuv).r * uClouds;
   col = mix(col, vec3(0.96, 0.98, 1.0) * mix(0.06, 1.0, light) , cloud * 0.92);

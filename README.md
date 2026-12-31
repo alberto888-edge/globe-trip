@@ -126,4 +126,4 @@ npm run build
 
 ## Texturas del globo
 
-`earth-clouds.jpg` (nubes, reducida del ejemplo «clouds» del paquete npm `globe.gl`; procede de los mapas de nubes de la Blue Marble de la NASA) y `earth-night.jpg` (luces de ciudad, reducida del paquete npm `three-globe`).
+`earth-clouds.jpg` (nubes, con el contraste ajustado) y `earth-night.jpg` (luces de ciudad) son los mapas planos «cloud_combined» y «land_ocean_ice_lights» de la [Blue Marble de la NASA](https://science.nasa.gov/earth/earth-observatory/the-blue-marble-true-color-global-imagery-at-1km-resolution/). Crédito: NASA Goddard Space Flight Center, Reto Stöckli y Robert Simmon.
